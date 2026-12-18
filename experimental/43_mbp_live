@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /etc/grub.d/42_mbp_intel lab

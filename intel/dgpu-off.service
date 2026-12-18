@@ -1,0 +1,13 @@
+[Unit]
+Description=Power off discrete GPU (iGPU-only daily driver)
+After=graphical.target
+ConditionPathExists=/sys/kernel/debug/vgaswitcheroo/switch
+ConditionKernelCommandLine=!dgpu_keep_on
+ConditionKernelCommandLine=!mbp_intel_only
+ConditionKernelCommandLine=!mbp_live_lab
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'grep -q "IGD:+" /sys/kernel/debug/vgaswitcheroo/switch && /usr/local/bin/dgpu-ctl off || true'
+[Install]
+WantedBy=graphical.target

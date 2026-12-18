@@ -89,6 +89,20 @@ switch_if_ready() {
 }
 
 mode="$1"; shift
+# Only the isolated lab boot may defer Nouveau until a manual probe.
+if has mbp_live_lab && has initcall_blacklist=sysfb_init && ! has dgpu_keep_on && flip_allowed; then
+    case "$mode" in
+        i915|nouveau)
+            if [ -e "$DGPU" ] && [ ! -e "$DGPU/driver" ]; then
+                echo mbp_hold > "$DGPU/driver_override" || log "GPU hold failed"
+            fi
+            ;;
+    esac
+    if [ "$mode" = nouveau ]; then
+        log "live lab: deferred Nouveau"
+        exit 0
+    fi
+fi
 case "$mode" in
     i915)
         if flip_allowed; then

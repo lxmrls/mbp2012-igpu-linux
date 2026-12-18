@@ -1,0 +1,45 @@
+#!/bin/sh
+# Ubuntu with /boot on the root ext4 filesystem. Resolve the UUID on rebuild.
+set -eu
+boot=${MBP_TEST_BOOT:-/boot}
+uuid=${MBP_TEST_UUID:-$(findmnt -no UUID /)}
+case "$uuid" in ''|*[!0-9A-Fa-f-]*) echo "Invalid root UUID" >&2; exit 1;; esac
+entry() {
+    cat <<END
+menuentry '$1' --class ubuntu --id $2 {
+    recordfail
+    load_video
+    gfxmode \$linux_gfx_mode
+    insmod gzio
+    insmod part_gpt
+    insmod ext2
+    search --no-floppy --fs-uuid --set=root $uuid
+    linux /boot/vmlinuz-$3 root=UUID=$uuid ro pcie_aspm.policy=powersave i915.vbt_firmware=i915/vbt.bin $4 \$vt_handoff
+    initrd /boot/initrd.img-$3
+}
+END
+}
+if [ "${1:-}" = lab ]; then
+    k=6.8.0-155-generic
+    if [ -s "$boot/vmlinuz-$k" ] && [ -s "$boot/initrd.img-$k" ]; then
+        entry "Ubuntu (Experimental NVIDIA offload - $k)" mbp-live-lab "$k" 'modprobe.blacklist=nouveau initcall_blacklist=sysfb_init mbp_live_lab'
+    fi
+    exit 0
+fi
+for image in $(ls -1 "$boot"/vmlinuz-*-generic 2>/dev/null | sort -Vr); do
+    k=${image##*/vmlinuz-}
+    case "$k" in *[!0-9a-zA-Z.-]*) continue;; esac
+    [ -s "$image" ] && [ -s "$boot/initrd.img-$k" ] || continue
+    entry 'Ubuntu (Intel only - NVIDIA off)' mbp-intel-only "$k" 'module_blacklist=nouveau initcall_blacklist=sysfb_init mbp_intel_only'
+    # Preserve existing custom external display entries, including EDID overrides.
+    if ! grep -qs 'dgpu_keep_on' "${MBP_TEST_CUSTOM:-/etc/grub.d/40_custom}"; then
+        flags='quiet splash dgpu_keep_on'
+        if [ -e /etc/mbp-lg-c9 ] && [ -s /lib/firmware/edid/lgtv-noscdc.bin ]; then
+            flags="$flags drm.edid_firmware=HDMI-A-1:edid/lgtv-noscdc.bin"
+        fi
+        entry 'Ubuntu (External Display — dGPU on)' mbp-external "$k" "$flags"
+    fi
+    exit 0
+done
+echo 'No kernel with a matching initramfs' >&2
+exit 1

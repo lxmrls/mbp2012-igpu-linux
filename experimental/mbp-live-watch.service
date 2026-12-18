@@ -1,0 +1,7 @@
+[Unit]
+Description=Watch for shared graphics buffers during experimental NVIDIA offload
+ConditionKernelCommandLine=mbp_live_lab
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I -u /usr/local/lib/mbp-live/monitor.py
+Restart=no

@@ -9,8 +9,9 @@ The core of this is a **hand-built Intel VBT** (Video BIOS Table) that makes the
 driver light the internal eDP panel — something Apple's firmware normally prevents on Linux.
 As far as I can tell this is the first working VBT published for this model.
 
-> Tested on Ubuntu 22.04, kernel 6.8. Kernel-agnostic — the VBT works the same on newer
-> kernels and other distros (Arch, Fedora, etc.).
+> Tested on a mid-2012 15-inch Retina MacBook Pro with Ubuntu 24.04.5 LTS,
+> GNOME Wayland and kernel 6.8.0-155-generic. The older Ubuntu 22.04 instructions
+> remain in Git history. Validate again on different kernels.
 
 ## The problem
 
@@ -49,100 +50,65 @@ the NVIDIA GPU unless the `gpu-power-prefs` NVRAM variable says otherwise, that 
 only be written from macOS, and macOS rewrites it on every boot — so a setup that depends on
 it breaks the first time you boot macOS. This repo instead flips the mux **from Linux**: a
 `modprobe` install hook (`gmux/`) switches the gmux to Intel immediately before `i915` loads,
-so `i915` finds the panel at probe time, and then powers the dGPU off through `vga_switcheroo`.
-No macOS step, and nothing macOS can undo.
+so `i915` finds the panel at probe time. The dedicated Intel profile keeps Nouveau
+and the firmware framebuffer out of the boot and retires the GPU separately.
 
-## Repo contents
+## Rebuild on Ubuntu 24.04
 
-| Path | What it is |
-|------|------------|
-| `vbt/vbt.bin` | The ready-to-use VBT (drop into `/lib/firmware/i915/`) |
-| `vbt/mkvbt.py` | Generator that reproduces `vbt.bin` byte-for-byte |
-| `vbt/panel.edid` | The panel EDID the timings came from |
-| `gmux/gmuxctl.c` | Tiny static tool that drives the Apple gmux mux registers (status / igd / dis) |
-| `gmux/gmux-igd-hook` | modprobe install hook: mux→Intel before `i915`, then dGPU off after both drivers bind |
-| `gmux/gmux-igd.conf` | `/etc/modprobe.d` rules that route `i915` and `nouveau` loads through the hook |
-| `tray/dgpu-ctl` | Root helper: report / power the dGPU on/off |
-| `tray/dgpu-tray.py` | GNOME AppIndicator **status** applet (read-only for the GPU); optional battery charge-limit slider |
-| `scripts/install.sh` | Installs the VBT, GRUB entries, off-by-default service, and applet |
+Use a conventional SATA disk with an ext4 root, /boot on root, and GRUB. Check the root layout and installed kernel first. Early KMS, separate /boot, encrypted boot prompts and other Macs have not been validated. Save a recovery USB and back up GRUB and any local overrides. Skipping the firmware framebuffer can leave the display blank until i915 loads. Keep the menu accessible.
 
-## Install
-
-1. Run the installer (Ubuntu / Debian-style system with `initramfs-tools` and GRUB):
-   ```
-   git clone https://github.com/lxmrls/mbp2012-igpu-linux
-   cd mbp2012-igpu-linux
-   sudo bash scripts/install.sh
-   ```
-2. Reboot. The default GRUB entry runs the iGPU with the dGPU off. Pick
-   **"Ubuntu (External Display — dGPU on)"** when you want an external monitor.
-
-No macOS step is required. (If you had previously set `gpu-power-prefs` from macOS, it is
-harmless either way — the hook just finds the mux already on Intel.)
-
-Verify: `glxinfo -B | grep renderer` should say **Mesa Intel(R) HD Graphics 4000**, and
-`sudo cat /sys/kernel/debug/vgaswitcheroo/switch` should show `IGD:+` and `DIS: :Off`.
-
-## Usage
-
-- **Battery / daily:** boot normally. iGPU drives the panel; dGPU off; ~10–15 W saved, ~10 °C cooler.
-- **External monitor:** boot the **External Display** entry, then plug in. The HDMI / DisplayPort /
-  Thunderbolt ports are wired to the NVIDIA GPU, so they need it powered.
-- **Tray applet:** read-only status (render GPU, dGPU state, external monitor, CPU temp).
-  If a `/usr/local/bin/battcap` helper is present (from a separate battery charge-limit setup
-  built on [applesmc-next](https://github.com/c---/applesmc-next)), the menu also shows the
-  battery and a **Charge limit** submenu with presets, a slider and a gauge-calibration helper.
-  Without it that entry reads "unavailable" and nothing else changes.
-
-## How the boot-time mux flip works
-
-`i915` only creates the eDP connector if it can talk to the panel while it probes, so the mux
-has to be on Intel *before* the driver loads. On Ubuntu the GPU drivers are loaded from the
-root filesystem by udev a few seconds into boot (not from the initramfs), which makes a
-`modprobe` **install rule** the right hook point:
-
-```
-install i915    /usr/local/sbin/gmux-igd-hook i915    $CMDLINE_OPTS
-install nouveau /usr/local/sbin/gmux-igd-hook nouveau $CMDLINE_OPTS
+```sh
+git clone https://github.com/lxmrls/mbp2012-igpu-linux
+cd mbp2012-igpu-linux
+sudo apt install build-essential pciutils psmisc util-linux mesa-utils python3
+./tests/rebuild.sh
+sudo scripts/install.sh base
+sudo grub-reboot mbp-intel-only
 ```
 
-The hook: flips the gmux (DDC/AUX, display, external) to Intel with `gmuxctl igd` → loads
-`apple_gmux` and `i915` → loads `nouveau` → once both drivers are bound, writes `IGD` to
-`vga_switcheroo`, which switches and suspends the dGPU through nouveau's own power path. It
-runs inside the `i915` udev event, before Plymouth can grab the DRM device (and deactivates
-Plymouth and retries if the switch is refused as busy).
+Restart manually. The base installer leaves the default selection alone. It builds gmuxctl, installs the VBT and modprobe rules, the service and timer, and a GRUB generator that resolves the root UUID and newest generic kernel with a matching initramfs. It preserves 40_custom. Check any existing external entry for stale kernel paths. Older versions wrote a fixed kernel there.
 
-Kernel command-line switches:
+After one minute confirm the internal panel, rendering, and physical power state.
 
-| Flag | Effect |
-|------|--------|
-| `nomodeset`, `i915.modeset=0`, `gmux_noflip` | Don't touch the mux (recovery mode boots exactly as before) |
-| `dgpu_keep_on` | Flip the mux but leave the dGPU powered (the External Display entry) |
+```sh
+cat /proc/cmdline
+glxinfo -B
+systemctl status mbp-intel-only.service
+sudo journalctl -b -u mbp-intel-only.service
+sudo /usr/local/bin/dgpu-ctl status
+sudo journalctl -kb -p warning
+```
 
-Diagnose with `dmesg | grep gmux-igd-hook`. Two harmless kernel warnings appear at boot: one
-from `i915` (`vbt_get_panel_type`, because the VBT deliberately has no LFP block) and one from
-nouveau's display engine timing out while being suspended.
+Expect Intel HD 4000 acceleration and `active=IGD dgpu=off pci=retired`. The switcheroo file may be absent. Only after confirming this, run `sudo scripts/install.sh default` to select the stable entry ID across updates. Check suspend, resume, battery operation and warm restart on the rebuilt system.
 
-**Other distros:** the hook assumes the GPU drivers load from the root filesystem. If your
-initramfs does early KMS (Arch/Fedora with `i915` in the initramfs modules list), copy
-`gmuxctl` and the hook into the initramfs too, or drop `i915` from early KMS.
+| GRUB selection | Intended use |
+|---|---|
+| Ubuntu (Intel only - NVIDIA off) | Daily internal display. Nouveau stays blocked. |
+| Ubuntu | Existing fallback with the older switcheroo path. |
+| Ubuntu (External Display — dGPU on) | Keep NVIDIA powered to drive external ports. |
+| [Experimental NVIDIA offload](experimental/) | Optional separate install for the tested kernel. |
 
-## Known limitations
+## Why the separate Intel profile matters
 
-These are hardware / nouveau realities, not bugs in this setup:
+- Blocking Nouveau alone left simpledrm and GNOME accessing the NVIDIA firmware framebuffer. The Intel entry also skips sysfb_init. The sole framebuffer should belong to i915.
+- On one plain Ubuntu boot, powering down before removal produced 55 Nouveau timeouts. The new timer schedules one guarded attempt around 40 seconds after startup. It checks the panel, device identities, unbound drivers, buffers and PCI status. It clears bus mastering, checks pending transactions, disables decoding and removes audio and graphics before GMUX power-off. One observed boot finished at 43.9 seconds without those timeouts. An i915 vbt_get_panel_type warning remained.
+- Direct live removal after PRIME caused a delayed kernel fault. See the [experiment notes](experimental/) before considering offload. The daily entry does not support switching.
+- HDMI and DisplayPort depend on NVIDIA. Confirm resolution and audio with your own monitor. The generated external option can use an explicitly installed /etc/mbp-lg-c9 marker and edid/lgtv-noscdc.bin for HDMI-A-1. Existing custom external entries take priority.
 
-- **No runtime GPU power toggling.** Powering the dGPU on at runtime wedges it
-  (`Unable to change power state from D3hot to D0`) and can crash the machine. dGPU on/off is a
-  **boot-time** choice (the two GRUB entries). The tray is status-only for this reason.
-- **External resolution:** DisplayPort/Thunderbolt does 4K@30; HDMI is limited to ≤1440p
-  (nouveau's Kepler HDMI SCDC path fails at 4K, `ret:-22`). Use DP for 4K.
-- **No CUDA / no dGPU compute.** nouveau only; the proprietary driver (390) won't build on
-  modern kernels. The dGPU's only real use here is external displays.
-- **Recovery:** if the internal panel ever comes up black, pick the GRUB *recovery mode* entry
-  (or add `gmux_noflip`) — the hook then leaves the mux alone and the machine boots on the
-  NVIDIA GPU as stock. Uninstall the flip entirely with `sudo rm /etc/modprobe.d/gmux-igd.conf`.
-  Note that with the panel on nouveau, this model green-screens at boot fairly often on its own
-  (nouveau `core notifier timeout`); that is the stock behaviour, not this setup.
+## Optional tray
+
+Install gir1.2-ayatanaappindicator3-0.1 and python3-gi. Copy tray/dgpu-tray.py to ~/.local/bin with execute permission and tray/dgpu-tray.desktop to ~/.config/autostart. Ensure ~/.local/bin is on the login PATH. If status is unavailable, review sudo permissions for the exact command `/usr/local/bin/dgpu-ctl status`. The installer no longer grants passwordless access to GPU power commands. Hardware-specific charge and Thunderbolt helpers are separate.
+
+## Rollback and validation
+
+Select plain Ubuntu if the new entry fails. Review previous boot logs before retrying. Roll back installed profiles individually in reverse order, starting with default or lab and ending with base.
+
+```sh
+sudo scripts/uninstall.sh default
+sudo scripts/uninstall.sh base
+```
+
+Only run rollback for profiles actually installed. Backups and manifests are in /var/lib/mbp-graphics. A changed file stops rollback for manual review. Reboot after restoring. No installer powers the card on or off. The non-root test uses a temporary filesystem, simulated PCI and GMUX responses, menu syntax validation and restore checks. It cannot validate a new machine's firmware.
 
 ## Credits
 
@@ -152,4 +118,4 @@ VBT structure from the Linux kernel `intel_vbt_defs.h`; validated with `intel_vb
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). The experimental kernel module carries its own GPL-2.0 SPDX notice.

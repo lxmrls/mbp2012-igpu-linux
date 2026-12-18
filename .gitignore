@@ -2,3 +2,10 @@ __pycache__/
 *.pyc
 *.orig
 gmux/gmuxctl
+*.ko
+*.o
+*.mod
+*.mod.c
+.*.cmd
+modules.order
+Module.symvers

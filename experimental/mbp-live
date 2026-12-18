@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+if [[ ${1:-} == status ]]; then
+    /usr/local/bin/dgpu-ctl status
+    if grep -qw mbp_live_lab /proc/cmdline; then echo "Experimental offload boot"; else echo "Live controls disabled for this boot"; fi
+    if [[ -e /run/mbp-live/unsafe ]]; then echo "Shutdown blocked. Reboot to Intel-only."; fi
+    exit 0
+fi
+[[ $# == 1 && ($1 == on || $1 == off) ]] || { echo 'Usage: sudo mbp-live status|on|off'; exit 2; }
+[[ $EUID == 0 ]] || { echo "Use sudo mbp-live $1"; exit 1; }
+grep -qw mbp_live_lab /proc/cmdline || { echo "Select the experimental offload boot first."; exit 1; }
+unit=mbp-live-$1-$(date +%s%N)
+log=/var/log/$unit.log
+rc=0
+systemd-run --quiet --unit="$unit" --wait --property=StandardOutput=append:"$log" --property=StandardError=inherit /usr/bin/systemd-inhibit --what=sleep:shutdown --why='GPU transition' /usr/bin/python3 -I -u /usr/local/lib/mbp-live/control.py "$1" || rc=$?
+if [[ $rc == 0 ]]; then
+    tail -8 "$log"
+else
+    echo "Transition stopped. Check the current state before retrying."
+    grep -m1 -E '^(RuntimeError|ValueError|OSError|FileNotFoundError|PermissionError):' "$log" || tail -5 "$log"
+    /usr/local/bin/dgpu-ctl status
+fi
+echo "Log: $log"
+exit "$rc"

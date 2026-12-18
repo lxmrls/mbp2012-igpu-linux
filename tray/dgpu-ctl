@@ -5,6 +5,10 @@
 SW=/sys/kernel/debug/vgaswitcheroo/switch
 DEV=/sys/bus/pci/devices/0000:01:00.0
 GMUXCTL=/usr/local/sbin/gmuxctl
+if [ "$1" != status ] && grep -qwE "mbp_live_lab|mbp_intel_only" /proc/cmdline; then
+    echo "Legacy switcheroo controls disabled in this boot mode." >&2
+    exit 1
+fi
 case "$1" in
   status)
     st=$("$GMUXCTL" status 2>/dev/null) || { echo "active=? dgpu=?"; exit 1; }

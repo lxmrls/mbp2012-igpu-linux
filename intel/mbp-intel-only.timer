@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule guarded NVIDIA power-off on Intel-only boots
+ConditionKernelCommandLine=mbp_intel_only
+ConditionKernelCommandLine=!dgpu_keep_on
+
+[Timer]
+OnBootSec=40s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

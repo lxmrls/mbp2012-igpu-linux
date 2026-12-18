@@ -1,0 +1,13 @@
+[Unit]
+Description=Retire unbound NVIDIA devices on an isolated Intel boot
+ConditionKernelCommandLine=mbp_intel_only
+ConditionKernelCommandLine=!dgpu_keep_on
+After=display-manager.service
+ConditionPathExists=!/run/mbp-intel-only.attempt
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -u /usr/local/sbin/mbp-intel-only.py run
+RemainAfterExit=yes
+Restart=no
+TimeoutStartSec=90
