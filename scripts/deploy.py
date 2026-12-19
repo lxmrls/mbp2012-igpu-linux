@@ -11,6 +11,9 @@ import tempfile
 REPO = Path(__file__).resolve().parents[1]
 KERNEL = '6.8.0-155-generic'
 BASE = {
+    'gmux/mbp-gmux-preprobe': 'usr/local/sbin/mbp-gmux-preprobe',
+    'gmux/mbp-gmux-preprobe.conf': 'etc/modprobe.d/mbp-gmux-preprobe.conf',
+    'intel/mbp-resume-power': 'usr/local/sbin/mbp-resume-power',
     'vbt/vbt.bin': 'lib/firmware/i915/vbt.bin',
     'gmux/gmux-igd-hook': 'usr/local/sbin/gmux-igd-hook',
     'gmux/gmux-igd.conf': 'etc/modprobe.d/gmux-igd.conf',
@@ -77,6 +80,13 @@ def install(root, store, profile, live, tmp):
     if profile != 'base':
         require((root/'etc/grub.d/42_mbp_intel').is_file(), 'Install base first.')
     if profile == 'base':
+        hook = 'usr/lib/systemd/system-sleep/mbp-resume-power'
+        target = '/usr/local/sbin/mbp-resume-power'
+        if (root/hook).is_symlink():
+            require(os.readlink(root/hook) == target, 'Unexpected sleep hook link')
+        else:
+            require(not (root/hook).exists(), 'Existing sleep hook')
+            links[hook] = target
         tool = tmp/'gmuxctl'
         run('gcc', '-static', '-O2', '-Wall', '-o', tool, REPO/'gmux/gmuxctl.c')
         sources['usr/local/sbin/gmuxctl'] = tool

@@ -95,6 +95,27 @@ Expect Intel HD 4000 acceleration and `active=IGD dgpu=off pci=retired`. The swi
 - Direct live removal after PRIME caused a delayed kernel fault. See the [experiment notes](experimental/) before considering offload. The daily entry does not support switching.
 - HDMI and DisplayPort depend on NVIDIA. Confirm resolution and audio with your own monitor. The generated external option can use an explicitly installed /etc/mbp-lg-c9 marker and edid/lgtv-noscdc.bin for HDMI-A-1. Existing custom external entries take priority.
 
+## Sleep and wake on Ubuntu 24.04
+
+The base installation includes both fixes. On a fresh build, install base as above, reboot into Intel-only and verify GPU retirement before testing sleep. Keep plain Ubuntu available for recovery. An existing base manifest blocks reinstallation. For an older installer-managed system, review local changes and follow the rollback instructions below using the old checkout before installing the new base. Preserve your backups.
+
+- The display went black after a previous wake even though Linux resumed. The GMUX driver had saved NVIDIA routes before the Intel flip. On MacBookPro10,1 with GMUX 3.2.19, the modprobe helper sets the panel and DDC routes to Intel before apple_gmux records them. This applies to Intel-only and live lab boots. Check the early boot log for the verified route. If the driver loads in the initramfs before these helpers are available, the fix may be bypassed.
+- Only on Intel-only boots, the systemd sleep hook records whether NVIDIA was already off and absent from PCI. Closing the lid can disable the panel before suspend. After wake a separate service waits up to 20 seconds for the Intel panel, rechecks the routes, PCI devices and graphics buffers, and restores off if needed. If checks fail, inspect the logs and leave power control alone. Never force removal of an active GPU.
+
+Save work, close the lid for at least 30 seconds, reopen it and wait for the panel and service. Verify the same boot, deep sleep entry and exit, Intel rendering and automatic power restoration.
+
+```sh
+sudo journalctl -kb -g 'mbp-gmux-preprobe|PM: suspend|DPCD|source OUI'
+sudo journalctl -b -u systemd-suspend.service -u mbp-resume-restore.service
+sudo /usr/local/sbin/gmuxctl status
+sudo /usr/local/bin/dgpu-ctl status
+glxinfo -B
+```
+
+Expect display and DDC on IGD, Intel HD 4000 rendering and `active=IGD dgpu=off pci=retired`. The restore service is transient. A successful run can disappear from systemctl after completion.
+
+On 2026-12-18, kernel 6.8.0-155-generic resumed the internal panel three times on Intel-only. Only the final 51-second sleep tested the complete revised hook. GMUX reported NVIDIA off within two seconds of wake. This checks the power register, not wattage. Overnight sleep, NVIDIA offload and external-display resume remain unverified.
+
 ## Optional tray
 
 Install gir1.2-ayatanaappindicator3-0.1 and python3-gi. Copy tray/dgpu-tray.py to ~/.local/bin with execute permission and tray/dgpu-tray.desktop to ~/.config/autostart. Ensure ~/.local/bin is on the login PATH. If status is unavailable, review sudo permissions for the exact command `/usr/local/bin/dgpu-ctl status`. The installer no longer grants passwordless access to GPU power commands. Hardware-specific charge and Thunderbolt helpers are separate.

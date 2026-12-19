@@ -1,0 +1,31 @@
+#!/bin/sh
+# apple_gmux snapshots the route at probe and replays it during S3 resume.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+log() { echo "mbp-gmux-preprobe: $*" > /dev/kmsg 2>/dev/null || echo "$*" >&2; }
+load_driver() { exec modprobe --ignore-install apple_gmux "$@"; }
+args=" $(cat /proc/cmdline) "
+case "$args" in
+    *" nomodeset "*|*" gmux_noflip "*|*" i915.modeset=0 "*|*" dgpu_keep_on "*) load_driver "$@" ;;
+esac
+case "$args" in
+    *" mbp_intel_only "*|*" mbp_live_lab "*) ;;
+    *) load_driver "$@" ;;
+esac
+[ "$(cat /sys/class/dmi/id/product_name)" = MacBookPro10,1 ] || load_driver "$@"
+exec 8>/run/mbp-gmux-probe.lock
+flock -w 5 8 || load_driver "$@"
+[ ! -d /sys/module/apple_gmux ] || exit 0
+ctl=/usr/local/sbin/gmuxctl
+for attempt in 1 2 3; do
+    status=$("$ctl" status)
+    echo "$status" | grep -qx 'version=3.2.19' || break
+    if echo "$status" | grep -q '^display=IGD ' && echo "$status" | grep -q '^ddc=IGD '; then
+        log "verified Intel display and DDC before driver load"
+        load_driver "$@"
+    fi
+    "$ctl" igd >/dev/null
+    sleep 0.05
+done
+log "Intel route unconfirmed, falling back to normal driver load"
+load_driver "$@"

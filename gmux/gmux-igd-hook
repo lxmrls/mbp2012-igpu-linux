@@ -106,6 +106,10 @@ fi
 case "$mode" in
     i915)
         if flip_allowed; then
+            # Serialize the early display route with the apple_gmux probe.
+            if has mbp_intel_only || has mbp_live_lab; then
+                modprobe apple_gmux || log "early apple_gmux probe failed"
+            fi
             if out=$("$GMUXCTL" igd 2>&1); then log "mux -> IGD before i915 probe ($out)"
             else log "gmuxctl igd FAILED: $out"; fi
             # The dGPU will be powered off and retired: keep snd_hda_intel from ever binding
